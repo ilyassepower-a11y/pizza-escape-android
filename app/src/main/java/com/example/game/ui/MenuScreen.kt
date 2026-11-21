@@ -60,6 +60,7 @@ fun MenuScreen(
     saveData: GameSaveData,
     haptics: HapticsManager,
     onStartGame: (GameDifficulty) -> Unit,
+    onStartBossRush: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var selectedDifficulty by remember { mutableStateOf(GameDifficulty.CLASSIC) }
@@ -250,6 +251,55 @@ fun MenuScreen(
                         fontWeight = FontWeight.Black,
                         fontSize = 18.sp
                     )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // BOSS RUSH — separate mode with its own boss progression and final Pursuer
+            Button(
+                onClick = {
+                    haptics.impactHeavy()
+                    onStartBossRush()
+                },
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF6A1B9A)
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(58.dp)
+                    .border(2.5.dp, Color(0xFFE0A33A), RoundedCornerShape(16.dp))
+                    .testTag("start_boss_rush_button")
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.FitnessCenter,
+                        contentDescription = null,
+                        tint = Color(0xFFFFD54F),
+                        modifier = Modifier.size(30.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        Text(
+                            text = "وضع الزعماء (BOSS RUSH)",
+                            color = Color.White,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 16.sp
+                        )
+                        Text(
+                            text = "Pepperoni • Hunter Cheese • DOX • Anti-Chef",
+                            color = Color(0xFFE1BEE7),
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 9.sp
+                        )
+                    }
                 }
             }
 

@@ -89,6 +89,11 @@ fun GameCanvasView(
                 drawCollectible(c.x, c.y + c.bobOffset, c.radius, c.type)
             }
 
+            // Optional Boss Rift portal
+            if (engine.bossRiftVisible) {
+                drawBossRift(engine.bossRiftX, engine.bossRiftY, engine.bossRiftPulse)
+            }
+
             // Ghost Trails
             for (g in engine.ghostTrails) {
                 drawGhostTrail(g.x, g.y, g.facingRight, g.machLevel, g.alpha)
@@ -317,6 +322,54 @@ private fun DrawScope.drawCollectible(x: Float, y: Float, radius: Float, type: C
             drawLine(Color.Black, Offset(x, y), Offset(x + radius * 0.4f, y), strokeWidth = 3f)
         }
     }
+}
+
+private fun DrawScope.drawBossRift(x: Float, y: Float, pulse: Float) {
+    val beat = (sin(pulse * 3.2f) * 0.5f + 0.5f)
+    val glow = 66f + beat * 16f
+
+    drawCircle(Color(0x33B388FF), glow * 1.8f, Offset(x, y))
+    drawCircle(Color(0x55E040FB), glow * 1.25f, Offset(x, y))
+    drawCircle(Color(0xFF1A0B2E), 54f, Offset(x, y))
+    drawOval(
+        color = Color(0xFF311B4D),
+        topLeft = Offset(x - 34f, y - 60f),
+        size = Size(68f, 120f)
+    )
+
+    rotate(degrees = pulse * 90f, pivot = Offset(x, y)) {
+        drawArc(
+            color = Color(0xFFE0A33A),
+            startAngle = 0f,
+            sweepAngle = 110f,
+            useCenter = false,
+            topLeft = Offset(x - 48f, y - 48f),
+            size = Size(96f, 96f),
+            style = Stroke(width = 6f, cap = StrokeCap.Round)
+        )
+        drawArc(
+            color = Color(0xFFB388FF),
+            startAngle = 180f,
+            sweepAngle = 90f,
+            useCenter = false,
+            topLeft = Offset(x - 58f, y - 58f),
+            size = Size(116f, 116f),
+            style = Stroke(width = 4f, cap = StrokeCap.Round)
+        )
+    }
+
+    rotate(degrees = -pulse * 130f, pivot = Offset(x, y)) {
+        for (i in 0 until 4) {
+            val a = i * (PI / 2f).toFloat()
+            val px = x + cos(a) * 79f
+            val py = y + sin(a) * 79f
+            drawCircle(Color(0xFFD32F2F), 8f, Offset(px, py))
+            drawCircle(Color(0xFFB71C1C), 8f, Offset(px, py), style = Stroke(2f))
+        }
+    }
+
+    drawCircle(Color(0xFFFFF176), 7f + beat * 3f, Offset(x, y - 6f))
+    drawCircle(Color.White, 3f, Offset(x - 2f, y - 8f))
 }
 
 private fun DrawScope.drawGhostTrail(

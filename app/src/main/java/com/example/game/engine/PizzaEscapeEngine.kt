@@ -39,6 +39,14 @@ class PizzaEscapeEngine(
     val particles = mutableListOf<Particle>()
     val ghostTrails = mutableListOf<GhostTrail>()
 
+    // Optional Boss Rift encounter in Escape mode (does not replace the pursuit)
+    var bossRiftVisible = false
+    var bossRiftSpawned = false
+    var bossRiftUsed = false
+    var bossRiftPulse = 0f
+    val bossRiftX = 1450f
+    val bossRiftY = 1330f
+
     // Inputs
     var inputLeft = false
     var inputRight = false
@@ -60,6 +68,8 @@ class PizzaEscapeEngine(
     var onPursuerAlertEvent: (() -> Unit)? = null
     var onCaughtEvent: (() -> Unit)? = null
     var onVictoryEvent: (() -> Unit)? = null
+    var onBossRiftEvent: (() -> Unit)? = null
+    var onBossRiftAppearEvent: (() -> Unit)? = null
 
     private var alertSoundCooldown = 0f
     private var coyoteTimer = 0f
@@ -112,6 +122,11 @@ class PizzaEscapeEngine(
         stats.tauntsPerformed = 0
         stats.pursuerDistance = 1000f
         stats.rank = "D"
+
+        bossRiftVisible = false
+        bossRiftSpawned = false
+        bossRiftUsed = false
+        bossRiftPulse = 0f
 
         screenShake = 0f
         alertSoundCooldown = 0f
@@ -383,14 +398,55 @@ class PizzaEscapeEngine(
         // 4. Collectibles & Bobbing
         updateCollectibles(clampedDt)
 
-        // 5. Particles & Ghost Trails
+        // 5. Optional Boss Rift portal (entering it pauses the escape for the encounter)
+        updateBossRift(clampedDt)
+
+        // 6. Particles & Ghost Trails
         updateParticles(clampedDt)
 
-        // 6. Camera Follow with Smooth Lerp
+        // 7. Camera Follow with Smooth Lerp
         updateCamera(clampedDt)
 
-        // 7. Calculate Current Rank
+        // 8. Calculate Current Rank
         updateRank()
+    }
+
+    private fun updateBossRift(dt: Float) {
+        if (!bossRiftSpawned && !bossRiftUsed &&
+            stats.timeRemaining <= stats.totalTime - 15f
+        ) {
+            bossRiftSpawned = true
+            bossRiftVisible = true
+            bossRiftPulse = 0f
+            onBossRiftAppearEvent?.invoke()
+        }
+        if (!bossRiftVisible) return
+
+        bossRiftPulse += dt
+        val dx = player.x - bossRiftX
+        val dy = (player.y - player.height / 2f) - bossRiftY
+        if (dx * dx + dy * dy <= 64f * 64f) {
+            bossRiftVisible = false
+            bossRiftUsed = true
+            gameState = GameState.PAUSED
+            onBossRiftEvent?.invoke()
+        }
+    }
+
+    /** Called by the ViewModel when the optional boss rift encounter ends. */
+    fun returnFromBossRift(victory: Boolean, bonusScore: Int, timeBonus: Float) {
+        bossRiftVisible = false
+        bossRiftUsed = true
+        if (victory) {
+            stats.score += bonusScore.coerceAtLeast(0)
+            stats.timeRemaining = (stats.timeRemaining + timeBonus)
+                .coerceIn(0f, stats.totalTime)
+            player.invincibilityTimer = 2f
+            gameState = GameState.RUNNING
+            updateRank()
+        } else {
+            triggerGameOver()
+        }
     }
 
     private fun updatePlayerPhysics(dt: Float) {

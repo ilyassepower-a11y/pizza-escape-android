@@ -6,6 +6,8 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaPlayer
 import com.example.R
+import com.example.game.model.BossType
+import com.example.game.model.PursuerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +24,7 @@ class SoundManager(private val context: Context) {
         set(value) {
             field = value
             applyMusicVolume()
+            bossMusic.refreshVolumes()
         }
     private var musicJob: Job? = null
     private val sampleRate = 22050
@@ -99,12 +102,86 @@ class SoundManager(private val context: Context) {
         playJingle(R.raw.jingle_victory)
     }
 
-    // ---------------- Soundtrack (OGG files in res/raw) ----------------
+    fun playBossIntro() {
+        if (isMuted) return
+        scope.launch {
+            playTone(110.0, 0.18f, 0.7f)
+            delay(80)
+            playTone(146.8, 0.22f, 0.7f)
+            delay(80)
+            playTone(174.6, 0.35f, 0.8f)
+            playNoiseCrunch(0.12f, 0.35f)
+        }
+    }
+
+    fun playBossHit() {
+        if (isMuted) return
+        scope.launch {
+            playNoiseCrunch(0.05f, 0.45f)
+            playTone(220.0, 0.06f, 0.55f)
+        }
+    }
+
+    fun playPlayerHurt() {
+        if (isMuted) return
+        scope.launch {
+            playToneSweep(320.0, 70.0, 0.28f, 0.75f)
+            playNoiseCrunch(0.16f, 0.55f)
+        }
+    }
+
+    fun playBossTelegraph() {
+        if (isMuted) return
+        scope.launch {
+            playTone(520.0, 0.08f, 0.45f)
+            delay(90)
+            playTone(520.0, 0.08f, 0.45f)
+        }
+    }
+
+    fun playBossAttack() {
+        if (isMuted) return
+        scope.launch {
+            playNoiseCrunch(0.12f, 0.6f)
+            playToneSweep(180.0, 60.0, 0.16f, 0.6f)
+        }
+    }
+
+    fun playBossRage() {
+        if (isMuted) return
+        scope.launch {
+            playToneSweep(80.0, 300.0, 0.55f, 0.8f)
+            playNoiseCrunch(0.3f, 0.65f)
+            playTone(60.0, 0.4f, 0.7f)
+        }
+    }
+
+    fun playBossDefeated() {
+        if (isMuted) return
+        scope.launch {
+            playToneSweep(520.0, 1040.0, 0.3f, 0.7f)
+            delay(60)
+            playTone(1318.5, 0.25f, 0.65f)
+            playNoiseCrunch(0.35f, 0.6f)
+        }
+    }
+
+    fun playBossRift() {
+        if (isMuted) return
+        scope.launch {
+            playToneSweep(120.0, 720.0, 0.5f, 0.55f)
+            delay(60)
+            playTone(880.0, 0.18f, 0.45f)
+        }
+    }
+
+    // ---------------- Soundtrack (audio loops in res/raw) ----------------
     private var music: MediaPlayer? = null
     private var currentMusicRes = 0
     private var jingle: MediaPlayer? = null
     private var musicSuspended = false
     private val musicVolume = 0.55f
+    private val bossMusic = BossMusicDirector(context) { isMuted }
 
     fun startMenuBgm() {
         releaseJingle()
@@ -116,13 +193,60 @@ class SoundManager(private val context: Context) {
         playMusic(if (urgent) R.raw.music_urgent else R.raw.music_escape)
     }
 
+    fun startBossBgm(type: BossType) {
+        releaseJingle()
+        playMusic(baseBossTrack(type))
+    }
+
+    fun startBossRushBgm(type: BossType) {
+        releaseJingle()
+        releaseMusic()
+        bossMusic.start(type)
+    }
+
+    fun setBossRushPhase(type: BossType, phase: Int) {
+        bossMusic.setPhase(type, phase)
+    }
+
+    fun pauseBossRushBgm() {
+        bossMusic.pause()
+    }
+
+    fun resumeBossRushBgm() {
+        bossMusic.resume()
+    }
+
+    fun stopBossRushBgm(fadeOut: Boolean = false) {
+        bossMusic.stop(fadeOut)
+    }
+
+    private fun baseBossTrack(type: BossType): Int = when (type) {
+        BossType.PEPPERONI -> R.raw.music_boss_pepperoni
+        BossType.HUNTER_CHEESE -> R.raw.music_boss_hunter
+        BossType.DOX -> R.raw.music_boss_dox
+        BossType.ANTI_CHEF -> R.raw.music_boss_antichef
+        BossType.PURSUER -> R.raw.music_pursuer
+    }
+
+    fun startPursuerBgm(phase: PursuerState) {
+        releaseJingle()
+        val track = when (phase) {
+            PursuerState.CHASING -> R.raw.music_pursuer
+            PursuerState.ENRAGED -> R.raw.music_pursuer_enraged
+            PursuerState.STUNNED -> R.raw.music_pursuer_stunned
+        }
+        playMusic(track)
+    }
+
     fun stopBgm() {
         releaseMusic()
+        bossMusic.stopNow()
     }
 
     // The app went to the background: silence everything
     fun suspendMusic() {
         musicSuspended = true
+        bossMusic.suspendPlayback()
         try {
             music?.let { if (it.isPlaying) it.pause() }
         } catch (e: Exception) {
@@ -137,6 +261,7 @@ class SoundManager(private val context: Context) {
     fun resumeMusic() {
         musicSuspended = false
         applyMusicVolume()
+        bossMusic.resumeFromSuspend()
         try {
             jingle?.let { if (!it.isPlaying && !isMuted) it.start() }
         } catch (e: Exception) {
@@ -146,9 +271,11 @@ class SoundManager(private val context: Context) {
     fun release() {
         releaseMusic()
         releaseJingle()
+        bossMusic.release()
     }
 
     private fun playMusic(resId: Int) {
+        bossMusic.stopNow()
         if (music != null && currentMusicRes == resId) {
             applyMusicVolume()
             return

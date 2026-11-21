@@ -8,8 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.example.game.audio.SoundManager
 import com.example.game.data.GameRepository
 import com.example.game.data.GameSaveData
+import com.example.game.engine.BossRushEngine
 import com.example.game.engine.PizzaEscapeEngine
 import com.example.game.haptics.HapticsManager
+import com.example.game.model.BossType
 import com.example.game.model.GameDifficulty
 import com.example.game.model.GameState
 import com.example.game.model.PursuerState
@@ -29,6 +31,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val sfx = SfxPlayer(application.applicationContext)
 
     val engine = PizzaEscapeEngine()
+    val bossEngine = BossRushEngine()
+
+    private val _bossActive = MutableStateFlow(false)
+    val bossActive: StateFlow<Boolean> = _bossActive.asStateFlow()
+
+    private val _bossInEscapeRift = MutableStateFlow(false)
+    val bossInEscapeRift: StateFlow<Boolean> = _bossInEscapeRift.asStateFlow()
 
     private val _saveData = MutableStateFlow(repository.getSaveData())
     val saveData: StateFlow<GameSaveData> = _saveData.asStateFlow()
@@ -51,15 +60,32 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     val gameState: StateFlow<GameState> = _gameState.asStateFlow()
 
     private var urgentMusic = false
+    private var pursuerMusicState: PursuerState? = null
+    private var bossAutoPausedForBackground = false
 
     // Pause the game and the music when the app leaves the screen, restart the music when it returns
     private val lifecycleCallbacks = object : Application.ActivityLifecycleCallbacks {
         override fun onActivityStarted(activity: Activity) {
+            if (_bossActive.value && !bossEngine.isEscapeRift && bossAutoPausedForBackground) {
+                bossAutoPausedForBackground = false
+                bossEngine.paused = false
+            }
             soundManager.resumeMusic()
         }
 
         override fun onActivityStopped(activity: Activity) {
-            if (engine.gameState == GameState.RUNNING) {
+            if (_bossActive.value) {
+                if (bossEngine.isEscapeRift) {
+                    bossEngine.paused = true
+                    soundManager.stopBgm()
+                } else {
+                    if (activity.isChangingConfigurations) return
+                    if (!bossEngine.paused) {
+                        bossEngine.paused = true
+                        bossAutoPausedForBackground = true
+                    }
+                }
+            } else if (engine.gameState == GameState.RUNNING) {
                 pauseGame()
             }
             soundManager.suspendMusic()
@@ -74,6 +100,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         setupEngineCallbacks()
+        setupBossCallbacks()
         startGameLoop()
         application.registerActivityLifecycleCallbacks(lifecycleCallbacks)
         soundManager.startMenuBgm()
@@ -142,6 +169,167 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             shopRepository.addToppings(engine.stats.toppingsCollected)
             _shop.value = shopRepository.load()
         }
+
+        engine.onBossRiftAppearEvent = {
+            soundManager.playBossRift()
+            hapticsManager.dangerPulse()
+        }
+
+        engine.onBossRiftEvent = {
+            startEscapeBossRift()
+        }
+    }
+
+    private fun setupBossCallbacks() {
+        bossEngine.onStageStartEvent = { type ->
+            if (bossEngine.isEscapeRift) {
+                soundManager.startBossBgm(type)
+            } else {
+                soundManager.startBossRushBgm(type)
+            }
+        }
+        bossEngine.onBossIntroEvent = {
+            soundManager.playBossIntro()
+            hapticsManager.dangerPulse()
+        }
+        bossEngine.onBossHitEvent = {
+            soundManager.playBossHit()
+            hapticsManager.lightTap()
+        }
+        bossEngine.onPlayerHitEvent = {
+            soundManager.playPlayerHurt()
+            hapticsManager.impactHeavy()
+        }
+        bossEngine.onTelegraphEvent = {
+            soundManager.playBossTelegraph()
+        }
+        bossEngine.onAttackEvent = {
+            soundManager.playBossAttack()
+        }
+        bossEngine.onRageEvent = {
+            soundManager.playBossRage()
+            hapticsManager.impactHeavy()
+        }
+        bossEngine.onBossPhaseEvent = { type, phase ->
+            if (!bossEngine.isEscapeRift) {
+                soundManager.setBossRushPhase(type, phase)
+            }
+        }
+        bossEngine.onBossDefeatedEvent = {
+            if (!bossEngine.isEscapeRift) {
+                soundManager.stopBossRushBgm(fadeOut = true)
+            }
+            soundManager.playBossDefeated()
+            hapticsManager.victoryFanfare()
+        }
+        bossEngine.onVictoryEvent = {
+            handleBossVictory()
+        }
+        bossEngine.onDefeatEvent = {
+            handleBossDefeat()
+        }
+    }
+
+    private fun handleBossVictory() {
+        if (bossEngine.isEscapeRift) {
+            engine.returnFromBossRift(
+                victory = true,
+                bonusScore = bossEngine.score,
+                timeBonus = 15f
+            )
+            closeBossSession()
+            _gameState.value = engine.gameState
+            urgentMusic = engine.stats.timeRemaining < 20f
+            pursuerMusicState = null
+            refreshPursuerMusic(force = true)
+            soundManager.playVictory()
+            hapticsManager.victoryFanfare()
+        } else {
+            soundManager.stopBgm()
+            soundManager.playVictory()
+            hapticsManager.victoryFanfare()
+        }
+    }
+
+    private fun handleBossDefeat() {
+        if (bossEngine.isEscapeRift) {
+            engine.returnFromBossRift(victory = false, bonusScore = 0, timeBonus = 0f)
+            closeBossSession()
+            _gameState.value = engine.gameState
+        } else {
+            soundManager.stopBgm()
+            soundManager.playCaught()
+            hapticsManager.impactHeavy()
+        }
+    }
+
+    private fun closeBossSession() {
+        bossEngine.stopRun()
+        _bossInEscapeRift.value = false
+        _bossActive.value = false
+    }
+
+    private fun startEscapeBossRift() {
+        if (_bossActive.value) return
+        pursuerMusicState = null
+        bossEngine.startRift(chooseRiftBoss())
+        _bossInEscapeRift.value = true
+        _bossActive.value = true
+    }
+
+    private fun chooseRiftBoss(): BossType {
+        val order = BossType.values().filter { it != BossType.PURSUER }
+        val index = (engine.stats.toppingsCollected / 5) + engine.difficulty.ordinal
+        return order[index.coerceIn(0, order.lastIndex)]
+    }
+
+    fun startBossRush() {
+        engine.gameState = GameState.MENU
+        urgentMusic = false
+        pursuerMusicState = null
+        _bossInEscapeRift.value = false
+        _bossActive.value = true
+        bossEngine.startRun()
+    }
+
+    fun toggleBossPause() {
+        if (!_bossActive.value) return
+        bossEngine.paused = !bossEngine.paused
+        if (bossEngine.paused) {
+            if (bossEngine.isEscapeRift) {
+                soundManager.stopBgm()
+            } else {
+                soundManager.pauseBossRushBgm()
+            }
+        } else {
+            val b = bossEngine.boss
+            if (b != null) {
+                if (bossEngine.isEscapeRift) {
+                    soundManager.startBossBgm(b.type)
+                } else {
+                    soundManager.resumeBossRushBgm()
+                }
+            }
+        }
+    }
+
+    fun retryBossRush() {
+        if (_bossInEscapeRift.value) return
+        _bossActive.value = true
+        bossEngine.startRun()
+    }
+
+    fun exitBossSession() {
+        val wasRift = _bossInEscapeRift.value
+        bossEngine.stopRun()
+        _bossActive.value = false
+        _bossInEscapeRift.value = false
+        if (wasRift) {
+            engine.returnFromBossRift(victory = false, bonusScore = 0, timeBonus = 0f)
+            _gameState.value = engine.gameState
+        } else {
+            goToMenu()
+        }
     }
 
     private fun startGameLoop() {
@@ -153,7 +341,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 val dt = realDt.coerceIn(0.001f, 0.04f)
                 lastTime = currentTime
 
-                if (engine.gameState == GameState.RUNNING) {
+                if (_bossActive.value) {
+                    bossEngine.update(dt)
+                    _gameTick.value = currentTime
+                } else if (engine.gameState == GameState.RUNNING) {
                     engine.update(dt, realDt)
                     _gameTick.value = currentTime
 
@@ -164,13 +355,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     lastPursuerState = pursuerState
 
-                    // Last 20 seconds: switch to the tense music
-                    if (!urgentMusic && engine.gameState == GameState.RUNNING &&
-                        engine.stats.timeRemaining < 20f
-                    ) {
-                        urgentMusic = true
-                        soundManager.startEscapeBgm(urgent = true)
-                    }
+                    refreshPursuerMusic()
                 }
                 _gameState.value = engine.gameState
 
@@ -179,9 +364,37 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun refreshPursuerMusic(force: Boolean = false) {
+        if (_bossActive.value || engine.gameState != GameState.RUNNING) return
+        val state = engine.pursuer.state
+        val close = if (pursuerMusicState == PursuerState.CHASING) {
+            engine.stats.pursuerDistance < 620f
+        } else {
+            engine.stats.pursuerDistance < 430f
+        }
+        val desired = when {
+            state == PursuerState.STUNNED -> PursuerState.STUNNED
+            state == PursuerState.ENRAGED -> PursuerState.ENRAGED
+            state == PursuerState.CHASING && close -> PursuerState.CHASING
+            else -> null
+        }
+        if (!force && desired == pursuerMusicState) return
+        pursuerMusicState = desired
+        if (desired != null) {
+            soundManager.startPursuerBgm(desired)
+        } else {
+            urgentMusic = engine.stats.timeRemaining < 20f
+            soundManager.startEscapeBgm(urgent = urgentMusic)
+        }
+    }
+
     fun startEscape(difficulty: GameDifficulty) {
+        bossEngine.stopRun()
+        _bossActive.value = false
+        _bossInEscapeRift.value = false
         engine.startNewGame(difficulty)
         urgentMusic = false
+        pursuerMusicState = null
         soundManager.startEscapeBgm(urgent = false)
     }
 
@@ -196,11 +409,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (engine.gameState == GameState.PAUSED) {
             engine.gameState = GameState.RUNNING
             urgentMusic = engine.stats.timeRemaining < 20f
-            soundManager.startEscapeBgm(urgent = urgentMusic)
+            refreshPursuerMusic(force = true)
         }
     }
 
     fun goToMenu() {
+        if (_bossActive.value) {
+            bossEngine.stopRun()
+            _bossActive.value = false
+            _bossInEscapeRift.value = false
+        }
+        pursuerMusicState = null
         engine.gameState = GameState.MENU
         soundManager.startMenuBgm()
     }

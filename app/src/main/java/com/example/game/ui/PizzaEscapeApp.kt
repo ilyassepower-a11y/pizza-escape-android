@@ -24,6 +24,7 @@ fun PizzaEscapeApp(
     val engine = viewModel.engine
     val tickState = viewModel.gameTick.collectAsState()
     val gameState by viewModel.gameState.collectAsState()
+    val bossActive by viewModel.bossActive.collectAsState()
     val isMuted by viewModel.isMuted.collectAsState()
     val saveData by viewModel.saveData.collectAsState()
     val shop by viewModel.shop.collectAsState()
@@ -36,14 +37,25 @@ fun PizzaEscapeApp(
     val hudTick by remember { derivedStateOf { tickState.value / 100_000_000L } }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        when (gameState) {
+        if (bossActive) {
+            BossRushScreen(
+                engine = viewModel.bossEngine,
+                tickState = tickState,
+                isMuted = isMuted,
+                onToggleMute = { viewModel.toggleMute() },
+                onPauseToggle = { viewModel.toggleBossPause() },
+                onExit = { viewModel.exitBossSession() },
+                onRetry = { viewModel.retryBossRush() }
+            )
+        } else when (gameState) {
             GameState.MENU -> {
                 MenuScreen(
                     saveData = saveData,
                     haptics = viewModel.hapticsManager,
                     onStartGame = { diff ->
                         viewModel.startEscape(diff)
-                    }
+                    },
+                    onStartBossRush = { viewModel.startBossRush() }
                 )
 
                 // Balance, shop and milestones buttons
@@ -114,14 +126,14 @@ fun PizzaEscapeApp(
             }
         }
 
-        if (showShop) {
+        if (!bossActive && showShop) {
             ShopDialog(
                 shop = shop,
                 onBuy = { viewModel.buyItem(it) },
                 onDismiss = { showShop = false }
             )
         }
-        if (showSkins) {
+        if (!bossActive && showSkins) {
             SkinShopDialog(
                 shop = shop,
                 onBuy = { viewModel.buySkin(it) },
@@ -130,7 +142,7 @@ fun PizzaEscapeApp(
                 onDismiss = { showSkins = false }
             )
         }
-        if (showMilestones) {
+        if (!bossActive && showMilestones) {
             MilestonesDialog(
                 save = saveData,
                 shop = shop,
