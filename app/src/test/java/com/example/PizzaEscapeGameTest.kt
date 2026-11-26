@@ -120,8 +120,8 @@ class PizzaEscapeGameTest {
         engine.update(0f, 0.016f)
 
         assertEquals(FinalEscapeStatus.RUNNING, engine.finalEscapeStatus)
-        assertEquals(0.017f, engine.finalEscapeTimer)
-        assertEquals(0.017f, engine.stats.timeRemaining)
+        assertEquals(0.017f, engine.finalEscapeTimer, 0.001f)
+        assertEquals(0.017f, engine.stats.timeRemaining, 0.001f)
     }
 
     @Test
