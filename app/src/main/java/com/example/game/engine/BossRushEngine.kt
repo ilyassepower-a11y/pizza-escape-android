@@ -27,12 +27,20 @@ import kotlin.random.Random
  */
 class BossRushEngine(
     private val phaseTwoAt: Float = 0.60f,
-    private val phaseThreeAt: Float = 0.30f
+    private val phaseThreeAt: Float = 0.30f,
+    private val tauntStunDuration: Float = 1.5f,
+    private val tauntCooldown: Float = 8f,
+    private val tauntActiveWindow: Float = 0.45f,
+    private val tauntAnimationDuration: Float = 0.55f
 ) {
 
     init {
         require(phaseTwoAt > phaseThreeAt)
         require(phaseThreeAt > 0f && phaseTwoAt <= 1f)
+        require(tauntStunDuration > 0f)
+        require(tauntCooldown > 0f)
+        require(tauntActiveWindow > 0f)
+        require(tauntAnimationDuration > 0f)
     }
 
     companion object {
@@ -43,6 +51,7 @@ class BossRushEngine(
         const val DASH_SPEED = 790f
         const val GRAVITY = 1950f
         const val JUMP_VELOCITY = -780f
+        private const val HAZARD_LOOKAHEAD_SECONDS = 0.06f
         private val BOSS_ORDER = listOf(
             BossType.PEPPERONI,
             BossType.HUNTER_CHEESE,
@@ -97,6 +106,23 @@ class BossRushEngine(
     var inputRight = false
     var inputDown = false
 
+    var tauntCounterTimer = 0f
+        private set
+
+    val tauntCooldownSeconds: Float
+        get() = tauntCooldown
+    val tauntStunSeconds: Float
+        get() = tauntStunDuration
+    val tauntReady: Boolean
+        get() = runState == BossRunState.FIGHTING && !paused && !isEscapeRift &&
+            finalReunionPause <= 0f && player.tauntCd <= 0f
+    val tauntActive: Boolean
+        get() = !isEscapeRift && player.tauntWindow > 0f
+    val tauntCooldownFraction: Float
+        get() = (player.tauntCd / tauntCooldown).coerceIn(0f, 1f)
+    val finalReunionPauseActive: Boolean
+        get() = finalReunionPause > 0f
+
     var laserActive = false
     var laserLocked = false
     var laserFromX = 0f
@@ -118,6 +144,7 @@ class BossRushEngine(
 
     private var rng = Random(2026)
     private var finalReunionPause = 0f
+    private val pendingHazardCleanup = mutableSetOf<Int>()
 
     // ------------------------------------------------------------------ lifecycle
 
@@ -135,6 +162,8 @@ class BossRushEngine(
         elapsedTime = 0f
         score = 0
         paused = false
+        tauntCounterTimer = 0f
+        pendingHazardCleanup.clear()
         hazards.clear()
         particles.clear()
         resetPlayer()
@@ -162,6 +191,8 @@ class BossRushEngine(
         elapsedTime = 0f
         score = 0
         paused = false
+        tauntCounterTimer = 0f
+        pendingHazardCleanup.clear()
         hazards.clear()
         particles.clear()
         resetPlayer()
@@ -178,9 +209,14 @@ class BossRushEngine(
         runPhase = BossRushPhase.PHASE_1
         reunionIndex = 0
         finalReunionPause = 0f
+        tauntCounterTimer = 0f
+        pendingHazardCleanup.clear()
         hazards.clear()
         paused = false
         laserActive = false
+        player.tauntCd = 0f
+        player.tauntAnim = 0f
+        player.tauntWindow = 0f
     }
 
     private fun resetPlayer() {
@@ -202,6 +238,9 @@ class BossRushEngine(
         player.slamDive = false
         player.coyote = 0f
         player.jumpBuffer = 0f
+        player.tauntCd = 0f
+        player.tauntAnim = 0f
+        player.tauntWindow = 0f
     }
 
     private fun startEncounter(index: Int) {
@@ -235,6 +274,10 @@ class BossRushEngine(
         player.grounded = true
         player.slamDive = false
         player.invuln = 1.4f
+        player.tauntAnim = 0f
+        player.tauntWindow = 0f
+        tauntCounterTimer = 0f
+        pendingHazardCleanup.clear()
         hazards.clear()
         laserActive = false
         runState = BossRunState.FIGHTING
@@ -300,6 +343,15 @@ class BossRushEngine(
         performPlayerAttack()
     }
 
+    fun taunt() {
+        if (runState != BossRunState.FIGHTING || paused || isEscapeRift || finalReunionPause > 0f) return
+        if (player.tauntCd > 0f) return
+        player.tauntCd = tauntCooldown
+        player.tauntAnim = tauntAnimationDuration
+        player.tauntWindow = tauntActiveWindow
+        counterThreateningBosses()
+    }
+
     private fun playerDamageTarget(): BossFighter? =
         if (!isEscapeRift && runPhase == BossRushPhase.PHASE_3) reunionBoss else boss
 
@@ -342,6 +394,150 @@ class BossRushEngine(
         }
     }
 
+    // ------------------------------------------------------------------ taunt counter
+
+    private fun counterThreateningBosses() {
+        if (player.tauntWindow <= 0f || isEscapeRift || finalReunionPause > 0f) return
+        for (b in bosses) {
+            if (isThreateningAttack(b)) {
+                stunBoss(b)
+            }
+        }
+    }
+
+    private fun isThreateningAttack(b: BossFighter): Boolean {
+        if (b.defeated || isEscapeRift || finalReunionPause > 0f) return false
+        if (b.state == BossState.INTRO ||
+            b.state == BossState.RAGE ||
+            b.state == BossState.DEFEATED ||
+            b.state == BossState.STUNNED
+        ) {
+            return false
+        }
+        if (hasImminentHazard(b)) return true
+
+        val dx = abs(player.x - b.x)
+        if (b.state == BossState.TELEGRAPH) {
+            return when (b.type) {
+                BossType.PEPPERONI -> when (b.action) {
+                    1 -> player.y > -10f
+                    2 -> player.y > -120f && dx < 150f
+                    else -> false
+                }
+                BossType.HUNTER_CHEESE -> b.action == 1 || b.action == 2
+                BossType.DOX -> when (b.action) {
+                    1 -> true
+                    2 -> player.y > -130f && dx < 155f
+                    3 -> true
+                    else -> false
+                }
+                BossType.ANTI_CHEF -> when (b.action) {
+                    1 -> player.y >= -110f && dx <= 720f
+                    2 -> true
+                    3 -> player.y > -130f && dx < 170f
+                    else -> false
+                }
+                BossType.PURSUER -> when (b.action) {
+                    1 -> player.y >= -110f && dx <= 720f
+                    2 -> true
+                    3 -> player.y > -10f
+                    else -> false
+                }
+            }
+        }
+
+        if (b.state == BossState.ATTACKING && b.action == 1) {
+            if (b.type == BossType.ANTI_CHEF || b.type == BossType.PURSUER) {
+                return player.y >= -110f && dx <= 720f &&
+                    b.vx * (player.x - b.x) >= 0f
+            }
+        }
+        return false
+    }
+
+    private fun hasImminentHazard(b: BossFighter): Boolean {
+        return hazards.any { h ->
+            if (h.ownerId != b.bossId || h.damage <= 0f || h.hit || h.delay > 0f) {
+                return@any false
+            }
+            if (h.kind == FightHazardKind.SHOCKWAVE &&
+                h.vx * (player.x - h.x) < 0f
+            ) {
+                return@any false
+            }
+            val x = when (h.kind) {
+                FightHazardKind.PELLET, FightHazardKind.SONIC, FightHazardKind.SHOCKWAVE ->
+                    h.x + h.vx * HAZARD_LOOKAHEAD_SECONDS
+                else -> h.x
+            }
+            val y = when (h.kind) {
+                FightHazardKind.PELLET, FightHazardKind.SONIC, FightHazardKind.KNIFE ->
+                    h.y + h.vy * HAZARD_LOOKAHEAD_SECONDS
+                else -> h.y
+            }
+            val radius = if (h.kind == FightHazardKind.SHOCKWAVE) {
+                h.radius + 90f * HAZARD_LOOKAHEAD_SECONDS
+            } else {
+                h.radius
+            }
+            hazardHitsPlayer(h, x, y, radius)
+        }
+    }
+
+    private fun hazardHitsPlayer(
+        h: FightHazard,
+        x: Float = h.x,
+        y: Float = h.y,
+        radius: Float = h.radius
+    ): Boolean = when (h.kind) {
+        FightHazardKind.SHOCKWAVE -> player.y > -10f && abs(player.x - x) < radius
+        FightHazardKind.STRING -> abs(player.x - x) < 30f && player.y > -120f
+        FightHazardKind.KNIFE -> abs(player.x - x) < 36f && y > -100f && y < 30f
+        FightHazardKind.PELLET ->
+            distance(player.x, player.y - 28f, x, y) < radius + 22f
+        FightHazardKind.SONIC ->
+            distance(player.x, player.y - 28f, x, y) < radius + 24f
+        else -> false
+    }
+
+    private fun stunBoss(b: BossFighter, cancelHazards: Boolean = true): Boolean {
+        if (b.defeated || isEscapeRift || finalReunionPause > 0f) return false
+        if (b.state == BossState.INTRO ||
+            b.state == BossState.RAGE ||
+            b.state == BossState.DEFEATED ||
+            b.state == BossState.STUNNED
+        ) {
+            return false
+        }
+        b.state = BossState.STUNNED
+        b.stateTimer = tauntStunDuration
+        b.weakTimer = 0f
+        b.vx = 0f
+        b.jitter = 0f
+        b.headTilt = 0f
+        b.attackResultChecked = true
+        b.laserActive = false
+        b.laserLocked = false
+        if (b === boss) {
+            laserActive = false
+            laserLocked = false
+        }
+        if (cancelHazards) {
+            removeHazardsFor(b.bossId)
+        } else {
+            pendingHazardCleanup.add(b.bossId)
+        }
+        tauntCounterTimer = max(tauntCounterTimer, 0.65f)
+        screenShake = max(screenShake, 5f)
+        spawnBurst(b.x, -110f, Color(0xFFFFF176), 16, 230f)
+        return true
+    }
+
+    private fun findBossById(id: Int): BossFighter? {
+        if (id < 0) return null
+        return bosses.firstOrNull { it.bossId == id }
+    }
+
     // ------------------------------------------------------------------ update
 
     fun update(dt: Float) {
@@ -351,6 +547,7 @@ class BossRushEngine(
         screenShake = (screenShake - step * 30f).coerceAtLeast(0f)
         flash = (flash - step * 2.2f).coerceAtLeast(0f)
         bannerTimer = (bannerTimer - step).coerceAtLeast(0f)
+        tauntCounterTimer = (tauntCounterTimer - step).coerceAtLeast(0f)
         if (bannerTimer <= 0f) banner = ""
 
         updateParticles(step)
@@ -359,6 +556,7 @@ class BossRushEngine(
             BossRunState.FIGHTING -> {
                 elapsedTime += step
                 updatePlayer(step)
+                counterThreateningBosses()
                 updateBosses(step)
                 updateHazards(step)
                 if (runState == BossRunState.FIGHTING && finalReunionPause > 0f) {
@@ -389,6 +587,9 @@ class BossRushEngine(
         p.invuln = (p.invuln - dt).coerceAtLeast(0f)
         p.hitFlash = (p.hitFlash - dt * 3.5f).coerceAtLeast(0f)
         p.jumpBuffer = (p.jumpBuffer - dt).coerceAtLeast(0f)
+        p.tauntCd = (p.tauntCd - dt).coerceAtLeast(0f)
+        p.tauntAnim = (p.tauntAnim - dt).coerceAtLeast(0f)
+        p.tauntWindow = (p.tauntWindow - dt).coerceAtLeast(0f)
 
         var dir = 0
         if (inputLeft) dir -= 1
@@ -501,6 +702,19 @@ class BossRushEngine(
                     b.cooldown = cooldownFor(b)
                 }
             }
+            BossState.STUNNED -> {
+                b.vx = 0f
+                b.laserActive = false
+                b.laserLocked = false
+                if (b === boss) {
+                    laserActive = false
+                    laserLocked = false
+                }
+                if (b.stateTimer <= 0f) {
+                    b.state = BossState.IDLE
+                    b.cooldown = 0.6f
+                }
+            }
             BossState.TELEGRAPH -> {
                 if (b.type == BossType.HUNTER_CHEESE && b.action == 1) {
                     b.laserActive = true
@@ -544,7 +758,12 @@ class BossRushEngine(
             b.laserActive = false
             if (b === boss) laserActive = false
         }
-        if (!b.defeated && b.state != BossState.INTRO) checkContactDamage(b)
+        if (!b.defeated &&
+            b.state != BossState.INTRO &&
+            b.state != BossState.STUNNED
+        ) {
+            checkContactDamage(b)
+        }
     }
 
     private fun facePlayer(b: BossFighter) {
@@ -660,6 +879,9 @@ class BossRushEngine(
     }
 
     private fun beginAttacking(b: BossFighter) {
+        if (player.tauntWindow > 0f && isThreateningAttack(b) && stunBoss(b)) {
+            return
+        }
         b.state = BossState.ATTACKING
         b.attackResultChecked = false
         when (b.type) {
@@ -841,7 +1063,7 @@ class BossRushEngine(
             )
         )
         if (player.grounded && abs(player.x - b.x) < 150f) {
-            damagePlayer(waveDamage + 3f, b.x)
+            damagePlayer(waveDamage + 3f, b.x, b.bossId, counterable = true)
         }
         onAttackEvent?.invoke()
     }
@@ -850,7 +1072,7 @@ class BossRushEngine(
         screenShake = max(screenShake, 10f)
         spawnBurst(b.x + (if (b.facingRight) 70f else -70f), -90f, Color(0xFFD32F2F), 12, 220f)
         if (abs(player.x - b.x) < 150f && player.y > -120f) {
-            damagePlayer(if (b.enraged) 15f else 12f, b.x)
+            damagePlayer(if (b.enraged) 15f else 12f, b.x, b.bossId, counterable = true)
         }
         onAttackEvent?.invoke()
     }
@@ -865,7 +1087,7 @@ class BossRushEngine(
             b.attackResultChecked = true
             val distance = distanceToSegment(player.x, player.y - 28f, fromX, fromY, targetX, targetY)
             if (distance < 36f) {
-                damagePlayer(if (b.enraged) 20f else 16f, fromX)
+                damagePlayer(if (b.enraged) 20f else 16f, fromX, b.bossId, counterable = true)
             }
         }
         spawnBurst(targetX, targetY, Color(0xFFFF1744), 14, 210f)
@@ -941,7 +1163,7 @@ class BossRushEngine(
             )
         )
         if (abs(player.x - b.x) < 155f && player.y > -130f) {
-            damagePlayer(if (b.enraged) 15f else 12f, b.x)
+            damagePlayer(if (b.enraged) 15f else 12f, b.x, b.bossId, counterable = true)
         }
         screenShake = max(screenShake, 13f)
         onAttackEvent?.invoke()
@@ -993,7 +1215,7 @@ class BossRushEngine(
     private fun antiChefMirrorSlash(b: BossFighter) {
         b.jitter = 1f
         if (abs(player.x - b.x) < 170f && player.y > -130f) {
-            damagePlayer(if (b.enraged) 16f else 13f, b.x)
+            damagePlayer(if (b.enraged) 16f else 13f, b.x, b.bossId, counterable = true)
         }
         hazards.add(
             FightHazard(
@@ -1080,7 +1302,7 @@ class BossRushEngine(
             )
         )
         if (player.grounded && abs(player.x - b.x) < 175f) {
-            damagePlayer(damage + 3f, b.x)
+            damagePlayer(damage + 3f, b.x, b.bossId, counterable = true)
         }
         onAttackEvent?.invoke()
     }
@@ -1112,14 +1334,32 @@ class BossRushEngine(
                 b.enraged -> 11f
                 else -> 8f
             }
-            damagePlayer(damage, b.x)
+            val counterableCharge = b.state == BossState.ATTACKING && b.action == 1 &&
+                (b.type == BossType.ANTI_CHEF || b.type == BossType.PURSUER)
+            damagePlayer(damage, b.x, b.bossId, counterable = counterableCharge)
             b.contactCooldown = 1.1f
         }
     }
 
-    private fun damagePlayer(amount: Float, sourceX: Float) {
+    private fun damagePlayer(
+        amount: Float,
+        sourceX: Float,
+        sourceBossId: Int = -1,
+        counterable: Boolean = false
+    ) {
         if (runState != BossRunState.FIGHTING) return
         if (finalReunionPause > 0f) return
+        if (counterable && player.tauntWindow > 0f) {
+            val source = findBossById(sourceBossId)
+            if (source != null &&
+                source.state != BossState.INTRO &&
+                source.state != BossState.RAGE &&
+                source.state != BossState.DEFEATED &&
+                (source.state == BossState.STUNNED || stunBoss(source))
+            ) {
+                return
+            }
+        }
         if (player.invuln > 0f) return
         if (boss?.state == BossState.INTRO) return
         player.hp = (player.hp - amount).coerceIn(0f, player.maxHp)
@@ -1294,6 +1534,14 @@ class BossRushEngine(
         hazards.removeAll { it.ownerId == ownerId }
     }
 
+    private fun flushPendingHazardCleanup() {
+        if (pendingHazardCleanup.isEmpty()) return
+        for (ownerId in pendingHazardCleanup) {
+            hazards.removeAll { it.ownerId == ownerId }
+        }
+        pendingHazardCleanup.clear()
+    }
+
     private fun updateHazards(dt: Float) {
         val iterator = hazards.iterator()
         while (iterator.hasNext()) {
@@ -1324,18 +1572,20 @@ class BossRushEngine(
                 }
             }
             if (h.damage > 0f && !h.hit && runState == BossRunState.FIGHTING) {
-                val hit = when (h.kind) {
-                    FightHazardKind.SHOCKWAVE -> player.y > -10f && abs(player.x - h.x) < h.radius
-                    FightHazardKind.STRING -> abs(player.x - h.x) < 30f && player.y > -120f
-                    FightHazardKind.KNIFE -> abs(player.x - h.x) < 36f && h.y > -100f && h.y < 30f
-                    FightHazardKind.PELLET ->
-                        distance(player.x, player.y - 28f, h.x, h.y) < h.radius + 22f
-                    FightHazardKind.SONIC ->
-                        distance(player.x, player.y - 28f, h.x, h.y) < h.radius + 24f
-                    else -> false
-                }
-                if (hit) {
+                if (hazardHitsPlayer(h)) {
                     h.hit = true
+                    if (player.tauntWindow > 0f) {
+                        val owner = findBossById(h.ownerId)
+                        if (owner != null &&
+                            owner.state != BossState.INTRO &&
+                            owner.state != BossState.RAGE &&
+                            owner.state != BossState.DEFEATED &&
+                            (owner.state == BossState.STUNNED ||
+                                stunBoss(owner, cancelHazards = false))
+                        ) {
+                            continue
+                        }
+                    }
                     damagePlayer(h.damage, h.x)
                 }
             }
@@ -1343,6 +1593,7 @@ class BossRushEngine(
                 iterator.remove()
             }
         }
+        flushPendingHazardCleanup()
     }
 
     // ------------------------------------------------------------------ particles

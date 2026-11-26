@@ -19,12 +19,21 @@ jobs:
         with:
           gradle-version: 9.3.1
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          accept-android-sdk-licenses: true
+          packages: platform-tools platforms;android-36.1 build-tools;36.1.0
+
       - name: Create debug keystore
         run: |
           keytool -genkeypair -v -keystore debug.keystore \
             -storepass android -keypass android \
             -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Android Debug,O=Android,C=US"
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --stacktrace
 
       - name: Build debug APK
         run: gradle assembleDebug --stacktrace

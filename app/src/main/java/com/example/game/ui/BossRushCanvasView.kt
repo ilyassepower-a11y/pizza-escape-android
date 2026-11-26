@@ -76,6 +76,7 @@ fun BossRushCanvasView(
                 )
             }
             drawBattlePlayer(engine, engine.player)
+            if (!engine.isEscapeRift) drawTauntCounterEffect(engine)
             for (b in engine.bosses) {
                 drawBoss(engine, b)
             }
@@ -179,12 +180,29 @@ private fun DrawScope.drawBattlePlayer(engine: BossRushEngine, p: FighterPlayer)
     val feet = p.y
     val facing = if (p.facingRight) 1f else -1f
     val bob = if (p.grounded && kotlin.math.abs(p.vx) > 20f) sin(p.runCycle * 2f) * 3f else 0f
+    val taunting = !engine.isEscapeRift && p.tauntAnim > 0f
 
     drawOval(
         color = Color.Black.copy(alpha = 0.35f),
         topLeft = Offset(cx - 28f, feet - 7f),
         size = Size(56f, 14f)
     )
+
+    if (taunting) {
+        val pulse = (sin(p.tauntAnim * 34f) + 1f) * 0.5f
+        drawCircle(
+            Color(0x4400E5FF),
+            48f + pulse * 6f,
+            Offset(cx, feet - 34f),
+            style = Stroke(5f)
+        )
+        drawCircle(
+            Color(0x55FFD54F),
+            56f + pulse * 8f,
+            Offset(cx, feet - 34f),
+            style = Stroke(3f)
+        )
+    }
 
     if (p.dashTime > 0f) {
         for (i in 1..3) {
@@ -241,6 +259,28 @@ private fun DrawScope.drawBattlePlayer(engine: BossRushEngine, p: FighterPlayer)
         1.5f
     )
 
+    if (taunting) {
+        val shrug = sin(p.tauntAnim * 26f) * 4f
+        val leftHand = Offset(cx - 36f, feet - 42f + bob + shrug)
+        val rightHand = Offset(cx + 36f, feet - 42f + bob - shrug)
+        drawThickLine(
+            listOf(Offset(cx - 14f, feet - 35f + bob), leftHand),
+            7f,
+            Color(0xFFFFE0B2),
+            2.5f
+        )
+        drawThickLine(
+            listOf(Offset(cx + 14f, feet - 35f + bob), rightHand),
+            7f,
+            Color(0xFFFFE0B2),
+            2.5f
+        )
+        drawCircle(Color.White, 7f, leftHand)
+        drawCircle(Color.White, 7f, rightHand)
+        drawCircle(Color(0xFFFFD54F), 3.5f, leftHand)
+        drawCircle(Color(0xFFFFD54F), 3.5f, rightHand)
+    }
+
     // Attack arm + swipe
     if (p.attackAnim > 0f) {
         val progress = 1f - p.attackAnim / 0.2f
@@ -273,6 +313,17 @@ private fun DrawScope.drawBattlePlayer(engine: BossRushEngine, p: FighterPlayer)
         drawLine(Color(0xFFFFF176).copy(alpha = 0.6f), Offset(cx, feet - 80f), Offset(cx, feet - 150f), strokeWidth = 5f)
         drawLine(Color(0xFFFFF176).copy(alpha = 0.35f), Offset(cx - 14f, feet - 70f), Offset(cx - 14f, feet - 120f), strokeWidth = 3f)
         drawLine(Color(0xFFFFF176).copy(alpha = 0.35f), Offset(cx + 14f, feet - 70f), Offset(cx + 14f, feet - 120f), strokeWidth = 3f)
+        if (!engine.isEscapeRift) {
+            drawLine(Color(0xFFFFD54F), Offset(cx, feet + 6f), Offset(cx, feet + 38f), strokeWidth = 6f)
+            drawLine(Color(0xFFFFD54F), Offset(cx - 16f, feet + 22f), Offset(cx, feet + 40f), strokeWidth = 6f)
+            drawLine(Color(0xFFFFD54F), Offset(cx + 16f, feet + 22f), Offset(cx, feet + 40f), strokeWidth = 6f)
+            drawCircle(
+                Color(0x66FFD54F),
+                30f,
+                Offset(cx, feet - 6f),
+                style = Stroke(4f)
+            )
+        }
     }
 
     if (p.invuln > 0f) {
@@ -280,6 +331,37 @@ private fun DrawScope.drawBattlePlayer(engine: BossRushEngine, p: FighterPlayer)
     }
     if (p.hitFlash > 0f) {
         drawCircle(Color(0x66FF1744), 34f, Offset(cx, feet - 30f))
+    }
+}
+
+private fun DrawScope.drawTauntCounterEffect(engine: BossRushEngine) {
+    if (engine.tauntCounterTimer <= 0f) return
+    val progress = (engine.tauntCounterTimer / 0.65f).coerceIn(0f, 1f)
+    val cx = engine.player.x
+    val cy = engine.player.y - 34f
+    val radius = 52f + (1f - progress) * 46f
+    drawCircle(
+        Color(0xFFFFF176).copy(alpha = progress * 0.85f),
+        radius,
+        Offset(cx, cy),
+        style = Stroke(5f)
+    )
+    drawCircle(
+        Color(0xFFFFD54F).copy(alpha = progress * 0.45f),
+        radius + 10f,
+        Offset(cx, cy),
+        style = Stroke(2.5f)
+    )
+    for (i in 0 until 8) {
+        val angle = (i / 8f) * (PI * 2f).toFloat() + (1f - progress) * 2.4f
+        val inner = radius + 6f
+        val outer = radius + 22f
+        drawLine(
+            Color(0xFFFFF59D).copy(alpha = progress * 0.8f),
+            Offset(cx + cos(angle) * inner, cy + sin(angle) * inner),
+            Offset(cx + cos(angle) * outer, cy + sin(angle) * outer),
+            strokeWidth = 3f
+        )
     }
 }
 
@@ -311,6 +393,9 @@ private fun DrawScope.drawBoss(engine: BossRushEngine, b: BossFighter) {
     if (b.state == BossState.TELEGRAPH) {
         drawWarningBadge(b.x, bossTopY(b) - 16f, b.type.accent, b.animTimer)
     }
+    if (b.state == BossState.STUNNED) {
+        drawBossStunEffect(b)
+    }
     if (b.state == BossState.DEFEATED) {
         val fade = (b.stateTimer / 2.3f).coerceIn(0f, 1f)
         if (fade < 1f) {
@@ -320,6 +405,36 @@ private fun DrawScope.drawBoss(engine: BossRushEngine, b: BossFighter) {
                 Offset(b.x, bossCenterY(b))
             )
         }
+    }
+}
+
+private fun DrawScope.drawBossStunEffect(b: BossFighter) {
+    val cx = b.x
+    val cy = bossTopY(b) + 16f
+    val pulse = (sin(b.animTimer * 10f) + 1f) * 0.5f
+    drawCircle(
+        Color(0x44FFD54F),
+        bossFlashRadius(b) + 10f,
+        Offset(cx, bossCenterY(b)),
+        style = Stroke(4f)
+    )
+    for (i in 0 until 3) {
+        val angle = b.animTimer * 3.4f + i * (PI * 2f / 3f).toFloat()
+        val starX = cx + cos(angle) * (34f + pulse * 5f)
+        val starY = cy + sin(angle) * 11f
+        val star = Path().apply {
+            moveTo(starX, starY - 8f)
+            lineTo(starX + 2.4f, starY - 2.4f)
+            lineTo(starX + 8f, starY)
+            lineTo(starX + 2.4f, starY + 2.4f)
+            lineTo(starX, starY + 8f)
+            lineTo(starX - 2.4f, starY + 2.4f)
+            lineTo(starX - 8f, starY)
+            lineTo(starX - 2.4f, starY - 2.4f)
+            close()
+        }
+        drawPath(star, Color(0xFFFFF176))
+        drawCircle(Color(0x88FFFFFF), 2f, Offset(starX - 1f, starY - 2f))
     }
 }
 

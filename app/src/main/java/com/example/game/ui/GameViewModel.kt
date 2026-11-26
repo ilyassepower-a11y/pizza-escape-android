@@ -246,8 +246,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             hapticsManager.victoryFanfare()
         } else {
             soundManager.stopBgm()
-            soundManager.playVictory()
-            hapticsManager.victoryFanfare()
+            closeBossSession()
+            engine.startFinalEscape()
+            urgentMusic = false
+            pursuerMusicState = null
+            soundManager.startFinalEscapeBgm()
+            _gameState.value = engine.gameState
         }
     }
 
@@ -365,6 +369,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun refreshPursuerMusic(force: Boolean = false) {
+        if (engine.finalEscapeActive) {
+            soundManager.startFinalEscapeBgm()
+            return
+        }
         if (_bossActive.value || engine.gameState != GameState.RUNNING) return
         val state = engine.pursuer.state
         val close = if (pursuerMusicState == PursuerState.CHASING) {
@@ -398,6 +406,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         soundManager.startEscapeBgm(urgent = false)
     }
 
+    fun restartFinalEscape() {
+        engine.startFinalEscape()
+        urgentMusic = false
+        pursuerMusicState = null
+        soundManager.startFinalEscapeBgm()
+        _gameState.value = engine.gameState
+    }
+
     fun pauseGame() {
         if (engine.gameState == GameState.RUNNING) {
             engine.gameState = GameState.PAUSED
@@ -420,6 +436,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             _bossInEscapeRift.value = false
         }
         pursuerMusicState = null
+        engine.closeFinalEscape()
         engine.gameState = GameState.MENU
         soundManager.startMenuBgm()
     }

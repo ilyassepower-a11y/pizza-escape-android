@@ -3,6 +3,10 @@ package com.example.game.engine
 import androidx.compose.ui.graphics.Color
 import com.example.game.model.Collectible
 import com.example.game.model.CollectibleType
+import com.example.game.model.FinalEscapeHazard
+import com.example.game.model.FinalEscapeSection
+import com.example.game.model.FinalEscapeStatus
+import com.example.game.model.FinalHazardKind
 import com.example.game.model.GameDifficulty
 import com.example.game.model.GameState
 import com.example.game.model.GameStats
@@ -47,6 +51,25 @@ class PizzaEscapeEngine(
     val bossRiftX = 1450f
     val bossRiftY = 1330f
 
+    private val finalEscapeCountdownSeconds: Float = 240f
+    private val finalEscapePhysicsMaxDt: Float = 0.04f
+    private val finalEscapeLedgeAssist: Float = 18f
+    private val finalEscapeBounceGrace: Float = 0.35f
+
+    var finalEscapeActive: Boolean = false
+    var finalEscapeStatus: FinalEscapeStatus = FinalEscapeStatus.READY
+    var finalEscapeTimer: Float = 0f
+    var finalEscapeElapsed: Float = 0f
+    var finalEscapeCinematicTimer: Float = 0f
+    var finalEscapeSection: FinalEscapeSection = FinalEscapeSection.THE_COLLAPSE
+    var finalEscapeExitX: Float = 2500f
+    var finalEscapeExitY: Float = 430f
+    var finalEscapeExitRevealX: Float = 2200f
+    var finalEscapeExitVisible: Boolean = false
+    var finalEscapeExitReached: Boolean = false
+    var finalEscapeChaseStarted: Boolean = false
+    val finalEscapeHazards = mutableListOf<FinalEscapeHazard>()
+
     // Inputs
     var inputLeft = false
     var inputRight = false
@@ -82,6 +105,12 @@ class PizzaEscapeEngine(
 
     fun startNewGame(newDifficulty: GameDifficulty = difficulty) {
         difficulty = newDifficulty
+        finalEscapeActive = false
+        finalEscapeStatus = FinalEscapeStatus.CLOSED
+        finalEscapeChaseStarted = false
+        finalEscapeExitVisible = false
+        finalEscapeExitReached = false
+        finalEscapeHazards.clear()
         platforms.clear()
         collectibles.clear()
         particles.clear()
@@ -131,6 +160,296 @@ class PizzaEscapeEngine(
         screenShake = 0f
         alertSoundCooldown = 0f
         gameState = GameState.RUNNING
+    }
+
+    fun startFinalEscape() {
+        finalEscapeActive = true
+        finalEscapeStatus = FinalEscapeStatus.INTRO
+        finalEscapeTimer = finalEscapeCountdownSeconds
+        finalEscapeElapsed = 0f
+        finalEscapeCinematicTimer = 2.4f
+        finalEscapeSection = FinalEscapeSection.THE_COLLAPSE
+        finalEscapeExitX = 2500f
+        finalEscapeExitY = 430f
+        finalEscapeExitRevealX = 2200f
+        finalEscapeExitVisible = false
+        finalEscapeExitReached = false
+        finalEscapeChaseStarted = false
+        finalEscapeHazards.clear()
+        platforms.clear()
+        collectibles.clear()
+        particles.clear()
+        ghostTrails.clear()
+        bossRiftVisible = false
+        bossRiftSpawned = false
+        bossRiftUsed = false
+        bossRiftPulse = 0f
+
+        buildFinalEscapeWorld()
+
+        inputLeft = false
+        inputRight = false
+        inputDash = false
+        inputDown = false
+
+        player.x = 80f
+        player.y = 1920f
+        player.vx = 0f
+        player.vy = 0f
+        player.machLevel = 0
+        player.machRunTimer = 0f
+        player.isDashing = false
+        player.isSliding = false
+        player.isTaunting = false
+        player.tauntTimer = 0f
+        player.hotPepperTimer = 0f
+        player.invincibilityTimer = 1.5f
+        player.isGrounded = true
+        player.isTouchingWall = false
+        player.wallDirection = 0
+        player.facingRight = true
+        player.runCycle = 0f
+        coyoteTimer = 0f
+        jumpBufferTimer = 0f
+
+        pursuer.x = -300f
+        pursuer.y = 800f
+        pursuer.vx = 0f
+        pursuer.vy = 0f
+        pursuer.state = PursuerState.CHASING
+        pursuer.stunTimer = 0f
+        pursuer.floatPhase = 0f
+        pursuer.eyeGlow = 0f
+        pursuer.angle = 0f
+        pursuer.speed = difficulty.pursuerBaseSpeed * 1.35f
+
+        stats.totalTime = finalEscapeCountdownSeconds
+        stats.timeRemaining = finalEscapeCountdownSeconds
+        stats.score = 0
+        stats.combo = 0
+        stats.comboTimer = 0f
+        stats.maxCombo = 0
+        stats.toppingsCollected = 0
+        stats.blocksDestroyed = 0
+        stats.tauntsPerformed = 0
+        stats.pursuerDistance = 1000f
+        stats.rank = "D"
+
+        screenShake = 0f
+        alertSoundCooldown = 0f
+        finalEscapeElapsed = 0f
+        gameState = GameState.RUNNING
+    }
+
+    fun restartFinalEscape() {
+        startFinalEscape()
+    }
+
+    fun closeFinalEscape() {
+        finalEscapeActive = false
+        finalEscapeStatus = FinalEscapeStatus.CLOSED
+        finalEscapeChaseStarted = false
+        finalEscapeExitVisible = false
+        finalEscapeExitReached = false
+        finalEscapeHazards.clear()
+    }
+
+    fun caughtFinalEscape() {
+        finalEscapeStatus = FinalEscapeStatus.CAUGHT
+    }
+
+    fun timeOutFinalEscape() {
+        finalEscapeStatus = FinalEscapeStatus.TIME_UP
+    }
+
+    fun victoryFinalEscape() {
+        finalEscapeStatus = FinalEscapeStatus.VICTORY
+        finalEscapeActive = false
+        finalEscapeExitReached = true
+        finalEscapeExitVisible = false
+        finalEscapeChaseStarted = false
+        finalEscapeCinematicTimer = 0f
+        triggerVictory()
+    }
+
+    private fun updateFinalEscape(realDt: Float) {
+        val timerDt = realDt.coerceIn(0.001f, 0.5f)
+        val physicsDt = realDt.coerceIn(0.001f, finalEscapePhysicsMaxDt)
+        when (finalEscapeStatus) {
+            FinalEscapeStatus.READY -> {
+            }
+            FinalEscapeStatus.INTRO -> {
+                inputLeft = false
+                inputRight = false
+                inputDash = false
+                inputDown = false
+                finalEscapeCinematicTimer -= timerDt
+                if (finalEscapeCinematicTimer <= 0f) {
+                    finalEscapeStatus = FinalEscapeStatus.RUNNING
+                    finalEscapeChaseStarted = true
+                    finalEscapeTimer = finalEscapeCountdownSeconds
+                }
+            }
+            FinalEscapeStatus.RUNNING -> {
+                finalEscapeElapsed += timerDt
+                finalEscapeTimer -= timerDt
+                stats.timeRemaining = finalEscapeTimer
+                if (finalEscapeTimer <= 0f) {
+                    timeOutFinalEscape()
+                    restartFinalEscape()
+                    return
+                }
+
+                updateFinalEscapeSection()
+                updateFinalEscapeTransientState(physicsDt)
+                val dxP = pursuer.x - player.x
+                val dyP = pursuer.y - player.y
+                stats.pursuerDistance = sqrt(dxP * dxP + dyP * dyP)
+                updatePursuer(physicsDt)
+
+                if (finalEscapeStatus == FinalEscapeStatus.CAUGHT) {
+                    restartFinalEscape()
+                    return
+                }
+
+                updatePlayerPhysics(physicsDt)
+                updateFinalEscapeHazards(physicsDt)
+                if (finalEscapeStatus == FinalEscapeStatus.CAUGHT) {
+                    restartFinalEscape()
+                    return
+                }
+                updateCollectibles(physicsDt)
+                checkFinalEscapeExit()
+                updateParticles(physicsDt)
+                updateCamera(physicsDt)
+                updateRank()
+            }
+            FinalEscapeStatus.CAUGHT -> restartFinalEscape()
+            FinalEscapeStatus.TIME_UP -> restartFinalEscape()
+            FinalEscapeStatus.VICTORY -> {
+            }
+            FinalEscapeStatus.CLOSED -> {
+            }
+        }
+    }
+
+    private fun updateFinalEscapeTransientState(dt: Float) {
+        if (player.invincibilityTimer > 0f) {
+            player.invincibilityTimer = (player.invincibilityTimer - dt).coerceAtLeast(0f)
+        }
+        if (player.hotPepperTimer > 0f) {
+            player.hotPepperTimer = (player.hotPepperTimer - dt).coerceAtLeast(0f)
+        }
+        if (player.isTaunting) {
+            player.tauntTimer -= dt
+            if (player.tauntTimer <= 0f) {
+                player.tauntTimer = 0f
+                player.isTaunting = false
+            }
+        }
+        if (stats.comboTimer > 0f) {
+            stats.comboTimer -= dt
+            if (stats.comboTimer <= 0f) {
+                stats.combo = 0
+            }
+        }
+        if (screenShake > 0f) {
+            screenShake = (screenShake - dt * 24f).coerceAtLeast(0f)
+        }
+    }
+
+    private fun updateFinalEscapeSection() {
+        val nextSection = when (finalEscapeSection) {
+            FinalEscapeSection.THE_COLLAPSE ->
+                if (player.x >= 560f) FinalEscapeSection.THE_KITCHEN_RUN else null
+            FinalEscapeSection.THE_KITCHEN_RUN ->
+                if (player.x >= 1120f) FinalEscapeSection.THE_BROKEN_PATH else null
+            FinalEscapeSection.THE_BROKEN_PATH ->
+                if (player.x >= 1680f) FinalEscapeSection.THE_FINAL_CHASE else null
+            FinalEscapeSection.THE_FINAL_CHASE ->
+                if (player.x >= finalEscapeExitRevealX) FinalEscapeSection.THE_LAST_DELIVERY else null
+            FinalEscapeSection.THE_LAST_DELIVERY -> null
+        } ?: return
+
+        finalEscapeSection = nextSection
+        if (nextSection == FinalEscapeSection.THE_LAST_DELIVERY) {
+            finalEscapeExitVisible = true
+        }
+    }
+
+    private fun updateFinalEscapeHazards(dt: Float) {
+        for (hazard in finalEscapeHazards) {
+            hazard.phaseOffset += dt
+            val cycle = hazard.phaseOffset % hazard.period
+            if (cycle >= hazard.activeDuration) continue
+            val hitsPlayer = player.left < hazard.x + hazard.width &&
+                player.right > hazard.x &&
+                player.top < hazard.y + hazard.height &&
+                player.bottom > hazard.y
+            if (hitsPlayer && player.invincibilityTimer <= 0f) {
+                caughtFinalEscape()
+                return
+            }
+        }
+    }
+
+    private fun checkFinalEscapeExit() {
+        if (finalEscapeStatus != FinalEscapeStatus.RUNNING) return
+        if (!finalEscapeExitVisible && player.x >= finalEscapeExitRevealX) {
+            finalEscapeExitVisible = true
+        }
+        if (finalEscapeExitVisible && !finalEscapeExitReached && playerIntersectsFinalEscapeExit()) {
+            victoryFinalEscape()
+        }
+    }
+
+    private fun playerIntersectsFinalEscapeExit(): Boolean {
+        val halfWidth = 28f
+        val halfHeight = 28f
+        val exitLeft = finalEscapeExitX - halfWidth
+        val exitRight = finalEscapeExitX + halfWidth
+        val exitTop = finalEscapeExitY - halfHeight
+        val exitBottom = finalEscapeExitY + halfHeight
+        return player.left < exitRight &&
+            player.right > exitLeft &&
+            player.top < exitBottom &&
+            player.bottom > exitTop
+    }
+
+    private fun buildFinalEscapeWorld() {
+        var id = 0
+
+        platforms.add(Platform(id++, 0f, 1920f, worldWidth, 80f, PlatformType.CRUST_SOLID))
+        platforms.add(Platform(id++, 0f, 0f, worldWidth, 40f, PlatformType.CRUST_SOLID))
+        platforms.add(Platform(id++, 0f, 0f, 40f, worldHeight, PlatformType.CRUST_SOLID))
+        platforms.add(Platform(id++, worldWidth - 40f, 0f, 40f, worldHeight, PlatformType.CRUST_SOLID))
+
+        // Section 1 - THE COLLAPSE
+        platforms.add(Platform(id++, 160f, 1720f, 400f, 32f, PlatformType.CRUST_SOLID))
+        platforms.add(Platform(id++, 400f, 1500f, 160f, 32f, PlatformType.CRUST_SOLID))
+
+        // Section 2 - THE KITCHEN RUN
+        platforms.add(Platform(id++, 560f, 1620f, 280f, 32f, PlatformType.SPEED_RAIL))
+        platforms.add(Platform(id++, 840f, 1320f, 280f, 32f, PlatformType.CRUST_SOLID))
+
+        // Section 3 - THE BROKEN PATH
+        platforms.add(Platform(id++, 1120f, 1380f, 180f, 32f, PlatformType.MELTING_CHEESE))
+        platforms.add(Platform(id++, 1300f, 1260f, 180f, 32f, PlatformType.CRUST_SOLID))
+        platforms.add(Platform(id++, 1480f, 1120f, 200f, 32f, PlatformType.BOUNCY_MUSHROOM))
+
+        // Section 4 - THE FINAL CHASE
+        platforms.add(Platform(id++, 1680f, 1180f, 200f, 32f, PlatformType.CRUST_SOLID))
+        platforms.add(Platform(id++, 1880f, 980f, 180f, 32f, PlatformType.SPEED_RAIL))
+        platforms.add(Platform(id++, 2060f, 820f, 140f, 32f, PlatformType.CRUST_SOLID))
+
+        // Section 5 - THE LAST DELIVERY
+        platforms.add(Platform(id++, 2200f, 620f, 180f, 32f, PlatformType.MELTING_CHEESE))
+        platforms.add(Platform(id++, 2380f, 430f, 120f, 32f, PlatformType.CRUST_SOLID))
+
+        finalEscapeHazards.add(FinalEscapeHazard(FinalHazardKind.STEAM, 300f, 1660f, 40f, 40f))
+        finalEscapeHazards.add(FinalEscapeHazard(FinalHazardKind.SAW, 1000f, 1280f, 60f, 30f))
+        finalEscapeHazards.add(FinalEscapeHazard(FinalHazardKind.FIRE, 1560f, 1080f, 60f, 30f))
+        finalEscapeHazards.add(FinalEscapeHazard(FinalHazardKind.FIRE, 2280f, 580f, 60f, 30f))
     }
 
     private fun buildWorld() {
@@ -220,6 +539,7 @@ class PizzaEscapeEngine(
 
     fun jump() {
         if (gameState != GameState.RUNNING) return
+        if (finalEscapeActive && finalEscapeStatus == FinalEscapeStatus.INTRO) return
 
         if (player.isGrounded || coyoteTimer > 0f) {
             // Normal / Mach jump (higher than before so the floors are reachable)
@@ -320,6 +640,13 @@ class PizzaEscapeEngine(
     }
 
     fun update(dt: Float, realDt: Float = dt) {
+        if (finalEscapeActive) {
+            if (gameState == GameState.RUNNING) {
+                updateFinalEscape(realDt)
+            }
+            return
+        }
+
         if (gameState != GameState.RUNNING) return
 
         val clampedDt = dt.coerceIn(0.001f, 0.05f)
@@ -557,6 +884,8 @@ class PizzaEscapeEngine(
                     continue
                 }
 
+                if (tryFinalEscapeLedgeAssist(p)) continue
+
                 if (player.vx > 0) { // Moving right
                     player.x = p.left - player.width / 2
                     player.isTouchingWall = true
@@ -592,6 +921,9 @@ class PizzaEscapeEngine(
                     if (p.type == PlatformType.BOUNCY_MUSHROOM) {
                         player.vy = -1350f
                         player.isGrounded = false
+                        if (finalEscapeActive) {
+                            player.invincibilityTimer = maxOf(player.invincibilityTimer, finalEscapeBounceGrace)
+                        }
                         spawnBounceParticles(p.x + p.width / 2, p.top)
                         onBounceEvent?.invoke()
                         screenShake = 5f
@@ -631,6 +963,26 @@ class PizzaEscapeEngine(
                 jump()
             }
         }
+    }
+
+    private fun tryFinalEscapeLedgeAssist(p: Platform): Boolean {
+        if (!finalEscapeActive || player.vy >= 0f) return false
+        val feetBelowTop = player.bottom - p.y
+        if (feetBelowTop !in 0f..finalEscapeLedgeAssist) return false
+
+        val overlap = minOf(player.right, p.x + p.width) - maxOf(player.left, p.x)
+        if (overlap <= 0f || overlap > finalEscapeLedgeAssist) return false
+
+        player.x = if (player.x < p.x + p.width / 2f) {
+            p.x + 2f
+        } else {
+            p.x + p.width - 2f
+        }
+        player.y = p.y
+        player.vx = 0f
+        player.vy = 0f
+        player.isGrounded = true
+        return true
     }
 
     private fun destroyPlatform(p: Platform) {
@@ -698,7 +1050,11 @@ class PizzaEscapeEngine(
         // Check Caught Collision with Player!
         val dist = sqrt(dx * dx + dy * dy)
         if (dist < (pursuer.radius + 24f) && player.invincibilityTimer <= 0f && player.hotPepperTimer <= 0f) {
-            triggerGameOver()
+            if (finalEscapeActive) {
+                caughtFinalEscape()
+            } else {
+                triggerGameOver()
+            }
         }
     }
 

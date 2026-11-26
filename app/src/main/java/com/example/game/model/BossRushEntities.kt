@@ -61,6 +61,7 @@ enum class BossState {
     RECOVERING,
     DAMAGED,
     RAGE,
+    STUNNED,
     DEFEATED
 }
 
@@ -153,7 +154,10 @@ data class FighterPlayer(
     var runCycle: Float = 0f,
     var slamDive: Boolean = false,
     var coyote: Float = 0f,
-    var jumpBuffer: Float = 0f
+    var jumpBuffer: Float = 0f,
+    var tauntCd: Float = 0f,
+    var tauntAnim: Float = 0f,
+    var tauntWindow: Float = 0f
 ) {
     val healthFraction: Float
         get() = if (maxHp <= 0f) 0f else (hp / maxHp).coerceIn(0f, 1f)

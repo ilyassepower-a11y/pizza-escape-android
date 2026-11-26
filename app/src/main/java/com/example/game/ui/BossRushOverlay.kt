@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -52,6 +53,7 @@ import com.example.game.model.BossFighter
 import com.example.game.model.BossRunState
 import com.example.game.model.BossState
 import com.example.game.model.BossType
+import kotlin.math.ceil
 
 private val HP_GREEN = Color(0xFF43A047)
 private val HP_ORANGE = Color(0xFFFB8C00)
@@ -88,6 +90,24 @@ fun BossRushOverlay(
         playerHpTarget > 0.3f -> HP_ORANGE
         else -> HP_RED
     }
+    val tauntVisible = !engine.isEscapeRift
+    val tauntBlocked = engine.finalReunionPauseActive
+    val bottomInset = if (engine.isEscapeRift) Modifier else Modifier.navigationBarsPadding()
+    val tauntColor = when {
+        tauntBlocked -> Color(0xFF4A4A55)
+        engine.tauntCounterTimer > 0f -> Color(0xFFFFD54F)
+        engine.tauntActive -> Color(0xFFFFB300)
+        engine.tauntReady -> Color(0xFF8E24AA)
+        else -> Color(0xFF4A4A55)
+    }
+    val tauntLabel = when {
+        tauntBlocked -> "WAIT"
+        engine.tauntCounterTimer > 0f -> "BLOCK!"
+        engine.tauntActive -> "GUARD"
+        player.tauntCd > 0f -> "${ceil(player.tauntCd).toInt()}s"
+        else -> "TAUNT"
+    }
+    val tauntRecharge = (1f - engine.tauntCooldownFraction).coerceIn(0f, 1f)
 
     DisposableEffect(Unit) {
         onDispose {
@@ -238,6 +258,7 @@ fun BossRushOverlay(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
+                .then(bottomInset)
                 .padding(bottom = 170.dp)
                 .width(190.dp)
         ) {
@@ -294,6 +315,7 @@ fun BossRushOverlay(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .then(bottomInset)
                 .padding(bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -302,20 +324,47 @@ fun BossRushOverlay(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom
             ) {
-                // Movement
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ArcadeHoldButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowBack,
-                        testTag = "boss_btn_left",
-                        color = Color(0xFF37474F),
-                        size = 64.dp
-                    ) { engine.inputLeft = it }
-                    ArcadeHoldButton(
-                        icon = Icons.AutoMirrored.Filled.ArrowForward,
-                        testTag = "boss_btn_right",
-                        color = Color(0xFF37474F),
-                        size = 64.dp
-                    ) { engine.inputRight = it }
+                // Defensive taunt + movement
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (tauntVisible) {
+                        Column(horizontalAlignment = Alignment.Start) {
+                            ArcadeTapButton(
+                                icon = Icons.Default.Star,
+                                label = tauntLabel,
+                                testTag = "boss_btn_taunt",
+                                color = tauntColor,
+                                size = 56.dp
+                            ) { engine.taunt() }
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(56.dp)
+                                    .height(4.dp)
+                                    .background(Color(0xCC120A16), RoundedCornerShape(2.dp))
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(tauntRecharge)
+                                        .height(4.dp)
+                                        .background(Color(0xFFFFD54F), RoundedCornerShape(2.dp))
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ArcadeHoldButton(
+                            icon = Icons.AutoMirrored.Filled.ArrowBack,
+                            testTag = "boss_btn_left",
+                            color = Color(0xFF37474F),
+                            size = 64.dp
+                        ) { engine.inputLeft = it }
+                        ArcadeHoldButton(
+                            icon = Icons.AutoMirrored.Filled.ArrowForward,
+                            testTag = "boss_btn_right",
+                            color = Color(0xFF37474F),
+                            size = 64.dp
+                        ) { engine.inputRight = it }
+                    }
                 }
 
                 // Attacks

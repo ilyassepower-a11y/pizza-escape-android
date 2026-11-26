@@ -101,7 +101,13 @@ fun PizzaEscapeApp(
                     GameState.PAUSED -> {
                         PauseDialog(
                             onResume = { viewModel.resumeGame() },
-                            onRestart = { viewModel.startEscape(engine.difficulty) },
+                            onRestart = {
+                                if (engine.finalEscapeActive) {
+                                    viewModel.restartFinalEscape()
+                                } else {
+                                    viewModel.startEscape(engine.difficulty)
+                                }
+                            },
                             onMainMenu = { viewModel.goToMenu() },
                             isMuted = isMuted,
                             onToggleMute = { viewModel.toggleMute() }

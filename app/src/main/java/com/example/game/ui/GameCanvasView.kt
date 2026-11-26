@@ -25,6 +25,9 @@ import androidx.compose.ui.unit.IntSize
 import com.example.R
 import com.example.game.engine.PizzaEscapeEngine
 import com.example.game.model.CollectibleType
+import com.example.game.model.FinalEscapeHazard
+import com.example.game.model.FinalEscapeSection
+import com.example.game.model.FinalHazardKind
 import com.example.game.model.ParticleShape
 import com.example.game.model.PlatformType
 import com.example.game.model.PursuerState
@@ -68,6 +71,9 @@ fun GameCanvasView(
 
         // 1. Draw Atmospheric Parallax Background
         drawTowerBackground(camX, camY, screenW, screenH, engine.pursuer.state == PursuerState.ENRAGED)
+        if (engine.finalEscapeActive) {
+            drawFinalEscapeSectionTint(engine.finalEscapeSection, screenW, screenH)
+        }
 
         // 2. World Elements with Camera Transform
         // Zoom so the characters are a good size on a tall portrait screen
@@ -87,6 +93,15 @@ fun GameCanvasView(
             for (c in engine.collectibles) {
                 if (c.isCollected) continue
                 drawCollectible(c.x, c.y + c.bobOffset, c.radius, c.type)
+            }
+
+            if (engine.finalEscapeActive) {
+                for (hazard in engine.finalEscapeHazards) {
+                    drawFinalEscapeHazard(hazard)
+                }
+                if (engine.finalEscapeExitVisible) {
+                    drawFinalEscapeExit(engine.finalEscapeExitX, engine.finalEscapeExitY, engine.finalEscapeElapsed)
+                }
             }
 
             // Optional Boss Rift portal
@@ -151,6 +166,94 @@ private fun DrawScope.drawTowerBackground(
         }
         y += 50f
     }
+}
+
+private fun DrawScope.drawFinalEscapeSectionTint(section: FinalEscapeSection, w: Float, h: Float) {
+    val (top, bottom) = when (section) {
+        FinalEscapeSection.THE_COLLAPSE -> Color(0x331A0505) to Color(0x336B1A1A)
+        FinalEscapeSection.THE_KITCHEN_RUN -> Color(0x332A1205) to Color(0x338A3B12)
+        FinalEscapeSection.THE_BROKEN_PATH -> Color(0x33120F24) to Color(0x333D1E4A)
+        FinalEscapeSection.THE_FINAL_CHASE -> Color(0x33240A0A) to Color(0x337A1010)
+        FinalEscapeSection.THE_LAST_DELIVERY -> Color(0x330A1A12) to Color(0x331E5A36)
+    }
+    drawRect(
+        brush = Brush.verticalGradient(listOf(top, bottom)),
+        size = Size(w, h)
+    )
+}
+
+private fun DrawScope.drawFinalEscapeHazard(hazard: FinalEscapeHazard) {
+    val active = hazard.phaseOffset % hazard.period < hazard.activeDuration
+    val alpha = if (active) 1f else 0.35f
+
+    when (hazard.kind) {
+        FinalHazardKind.STEAM -> {
+            drawRoundRect(
+                color = Color(0xFFB0BEC5).copy(alpha = 0.35f * alpha),
+                topLeft = Offset(hazard.x, hazard.y),
+                size = Size(hazard.width, hazard.height),
+                cornerRadius = CornerRadius(8f, 8f)
+            )
+            for (i in 0..2) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.3f * alpha),
+                    radius = hazard.width * 0.2f,
+                    center = Offset(hazard.x + hazard.width * 0.25f + i * hazard.width * 0.25f, hazard.y - 4f - i * 5f)
+                )
+            }
+        }
+        FinalHazardKind.SAW -> {
+            val cx = hazard.x + hazard.width / 2f
+            val cy = hazard.y + hazard.height / 2f
+            val radius = hazard.width / 2f
+            drawCircle(Color(0xFF90A4AE).copy(alpha = alpha), radius, Offset(cx, cy))
+            for (i in 0 until 8) {
+                val angle = i * PI.toFloat() / 4f
+                drawLine(
+                    color = Color(0xFFCFD8DC).copy(alpha = alpha),
+                    start = Offset(cx + cos(angle) * radius * 0.7f, cy + sin(angle) * radius * 0.7f),
+                    end = Offset(cx + cos(angle) * radius * 1.25f, cy + sin(angle) * radius * 1.25f),
+                    strokeWidth = 5f
+                )
+            }
+            drawCircle(Color(0xFFECEFF1).copy(alpha = alpha), radius * 0.3f, Offset(cx, cy))
+        }
+        FinalHazardKind.FIRE -> {
+            val outer = Path().apply {
+                moveTo(hazard.x, hazard.y + hazard.height)
+                lineTo(hazard.x + hazard.width * 0.2f, hazard.y + hazard.height * 0.35f)
+                lineTo(hazard.x + hazard.width * 0.45f, hazard.y + hazard.height * 0.75f)
+                lineTo(hazard.x + hazard.width * 0.65f, hazard.y)
+                lineTo(hazard.x + hazard.width * 0.82f, hazard.y + hazard.height * 0.65f)
+                lineTo(hazard.x + hazard.width, hazard.y + hazard.height)
+                close()
+            }
+            drawPath(outer, Color(0xFFFF6D00).copy(alpha = alpha))
+            val inner = Path().apply {
+                moveTo(hazard.x + hazard.width * 0.18f, hazard.y + hazard.height)
+                lineTo(hazard.x + hazard.width * 0.42f, hazard.y + hazard.height * 0.55f)
+                lineTo(hazard.x + hazard.width * 0.62f, hazard.y + hazard.height * 0.8f)
+                lineTo(hazard.x + hazard.width * 0.82f, hazard.y + hazard.height)
+                close()
+            }
+            drawPath(inner, Color(0xFFFFD600).copy(alpha = alpha))
+        }
+    }
+}
+
+private fun DrawScope.drawFinalEscapeExit(x: Float, y: Float, pulse: Float) {
+    val radius = 38f + sin(pulse * 3f) * 5f
+    drawRect(
+        brush = Brush.verticalGradient(
+            listOf(Color(0x0000E676), Color(0x5500E676))
+        ),
+        topLeft = Offset(x - 22f, y - radius * 4f),
+        size = Size(44f, radius * 4f)
+    )
+    drawCircle(Color(0x3300E676), radius * 1.6f, Offset(x, y))
+    drawCircle(Color(0x6600E676), radius * 1.15f, Offset(x, y))
+    drawCircle(Color(0xFF00E676), radius, Offset(x, y), style = Stroke(6f))
+    drawCircle(Color(0xCCB9F6CA), radius * 0.55f, Offset(x, y))
 }
 
 private fun DrawScope.drawPlatform(p: com.example.game.model.Platform) {
@@ -556,12 +659,13 @@ private fun DrawScope.drawPlayer(engine: PizzaEscapeEngine, skin: ImageBitmap? =
 private fun DrawScope.drawPursuer(engine: PizzaEscapeEngine) {
     val pursuer = engine.pursuer
     val cx = pursuer.x
-    val cy = pursuer.y
     val r = pursuer.radius
     val phase = pursuer.floatPhase
 
     val isStunned = pursuer.state == PursuerState.STUNNED
     val isEnraged = pursuer.state == PursuerState.ENRAGED
+    val chaseBob = if (isStunned) 0f else sin(phase * 2f) * 2.5f
+    val cy = pursuer.y + chaseBob
 
     val outline = Color(0xFF140703)
     val crustColor = when {
@@ -639,9 +743,11 @@ private fun DrawScope.drawPursuer(engine: PizzaEscapeEngine) {
             drawLine(outline, Offset(ex - eyeR * 0.5f, eyeY - eyeR * 0.5f), Offset(ex + eyeR * 0.5f, eyeY + eyeR * 0.5f), strokeWidth = r * 0.07f)
             drawLine(outline, Offset(ex + eyeR * 0.5f, eyeY - eyeR * 0.5f), Offset(ex - eyeR * 0.5f, eyeY + eyeR * 0.5f), strokeWidth = r * 0.07f)
         } else {
+            val eyeGlowAlpha = (0.2f + pursuer.eyeGlow * 0.6f).coerceIn(0.2f, 0.8f)
             // glowing slit pupil in the core that follows the player
-            drawCircle(glow.copy(alpha = 0.45f), eyeR * 0.34f, Offset(ex + px, eyeY + py))
-            drawLine(glow, Offset(ex + px, eyeY + py - eyeR * 0.28f), Offset(ex + px, eyeY + py + eyeR * 0.28f), strokeWidth = r * 0.045f)
+            drawCircle(glow.copy(alpha = eyeGlowAlpha * 0.22f), eyeR * 0.8f, Offset(ex, eyeY))
+            drawCircle(glow.copy(alpha = eyeGlowAlpha), eyeR * 0.34f, Offset(ex + px, eyeY + py))
+            drawLine(glow.copy(alpha = eyeGlowAlpha), Offset(ex + px, eyeY + py - eyeR * 0.28f), Offset(ex + px, eyeY + py + eyeR * 0.28f), strokeWidth = r * 0.045f)
         }
     }
 

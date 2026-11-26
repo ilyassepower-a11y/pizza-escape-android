@@ -193,6 +193,11 @@ class SoundManager(private val context: Context) {
         playMusic(if (urgent) R.raw.music_urgent else R.raw.music_escape)
     }
 
+    fun startFinalEscapeBgm() {
+        releaseJingle()
+        playMusic(R.raw.escaping)
+    }
+
     fun startBossBgm(type: BossType) {
         releaseJingle()
         playMusic(baseBossTrack(type))

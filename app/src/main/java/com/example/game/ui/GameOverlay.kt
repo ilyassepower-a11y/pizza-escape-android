@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.sp
 import com.example.game.engine.PizzaEscapeEngine
 import com.example.game.haptics.HapticsManager
+import com.example.game.model.FinalEscapeStatus
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -262,6 +263,62 @@ fun GameOverlay(
                         color = threatColor,
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp
+                    )
+                }
+            }
+
+            if (engine.finalEscapeActive) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    color = Color(0xCC000000),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .border(1.dp, Color(0xFF00E676), RoundedCornerShape(8.dp))
+                        .testTag("final_escape_section")
+                ) {
+                    Text(
+                        text = "FINAL ESCAPE • ${engine.finalEscapeSection.shortTitle}",
+                        color = Color(0xFF69F0AE),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        if (engine.finalEscapeActive && engine.finalEscapeStatus == FinalEscapeStatus.INTRO) {
+            Surface(
+                color = Color(0xDD1E1428),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .border(2.dp, Color(0xFFFF5722), RoundedCornerShape(16.dp))
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp)
+                ) {
+                    Text(
+                        text = "FINAL ESCAPE",
+                        color = Color(0xFFFFD54F),
+                        fontWeight = FontWeight.Black,
+                        fontSize = 22.sp
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "THE LAST DELIVERY",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "SURVIVE 04:00",
+                        color = Color(0xFFFF7043),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
                     )
                 }
             }
